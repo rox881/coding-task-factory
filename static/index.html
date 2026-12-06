@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coding Task Factory</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-5xl mx-auto px-6 py-10">
+    <header class="mb-8 border-b border-slate-800 pb-5">
+      <h1 class="text-3xl font-bold text-indigo-400">Coding Task Factory</h1>
+      <p class="text-slate-400 mt-1">Automated Multi-Agent Benchmark Generator &amp; Docker Fail-to-Pass Validator</p>
+    </header>
+
+    <!-- Input Form -->
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-6 mb-8 shadow-lg">
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
+        <div class="md:col-span-3">
+          <label class="block text-sm text-slate-300 mb-1">GitHub Repo URL or Local Path</label>
+          <input id="repoSource" type="text" placeholder="e.g. ./sample_repos/shop_app or https://github.com/user/repo"
+            class="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-sm text-slate-300 mb-1">Task Count</label>
+          <input id="numTasks" type="number" min="1" max="10" value="2"
+            class="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-indigo-500" />
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label class="block text-sm text-slate-300 mb-1">Custom Focus Prompt (Optional)</label>
+        <input id="customPrompt" type="text" placeholder="e.g. Focus on discount codes, input validation, and edge cases"
+          class="w-full bg-slate-950 border border-slate-700 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-indigo-500" />
+      </div>
+
+      <button id="generateBtn" onclick="runFactory()"
+        class="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-6 py-2.5 rounded-lg transition disabled:opacity-50">
+        Generate &amp; Validate Tasks
+      </button>
+      <span id="statusText" class="ml-4 text-sm text-slate-400"></span>
+    </section>
+
+    <!-- Execution Logs -->
+    <section id="logsSection" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4 mb-8">
+      <h2 class="text-sm font-semibold text-slate-300 mb-2">Pipeline Execution Logs</h2>
+      <pre id="logsBox" class="text-xs text-emerald-400 bg-slate-950 p-3 rounded-lg overflow-x-auto max-h-48"></pre>
+    </section>
+
+    <!-- Verified Tasks List -->
+    <section>
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-semibold text-slate-200">Verified Benchmark Tasks</h2>
+        <button onclick="loadSavedTasks()" class="text-xs text-indigo-400 hover:underline">Refresh Saved</button>
+      </div>
+      <div id="tasksContainer" class="space-y-4"></div>
+    </section>
+  </div>
+
+  <script>
+    async function runFactory() {
+      const repo_source = document.getElementById("repoSource").value.trim();
+      const num_tasks = parseInt(document.getElementById("numTasks").value, 10) || 2;
+      const custom_prompt = document.getElementById("customPrompt").value.trim();
+      if (!repo_source) return alert("Please enter a GitHub URL or local repo path.");
+
+      const btn = document.getElementById("generateBtn");
+      const status = document.getElementById("statusText");
+      btn.disabled = true;
+      status.textContent = "Running agents & Docker validation... (this may take 30-60s)";
+
+      try {
+        const res = await fetch("/api/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ repo_source, num_tasks, custom_prompt })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Generation failed");
+
+        document.getElementById("logsSection").classList.remove("hidden");
+        document.getElementById("logsBox").textContent = (data.logs || []).join("\n");
+        status.textContent = `Done! Verified ${data.total_verified}/${data.total_requested} tasks.`;
+        await loadSavedTasks();
+      } catch (err) {
+        status.textContent = "Error: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function loadSavedTasks() {
+      const res = await fetch("/api/tasks");
+      const data = await res.json();
+      const container = document.getElementById("tasksContainer");
+      if (!data.tasks.length) {
+        container.innerHTML = `<p class="text-slate-500 text-sm">No verified tasks yet. Run the factory above!</p>`;
+        return;
+      }
+      container.innerHTML = data.tasks.map(item => `
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-lg font-bold text-white">${item.task.title}</h3>
+            <div class="space-x-2 text-xs">
+              <span class="bg-indigo-900/60 text-indigo-300 px-2.5 py-1 rounded">${item.task.category}</span>
+              <span class="bg-slate-800 text-slate-300 px-2.5 py-1 rounded">${item.task.difficulty}</span>
+              <span class="bg-emerald-900/60 text-emerald-300 px-2.5 py-1 rounded">Docker Verified (Attempt ${item.attempts_needed})</span>
+            </div>
+          </div>
+          <p class="text-sm text-slate-300 whitespace-pre-line mb-4">${item.task.problem_statement}</p>
+          <details class="mb-2">
+            <summary class="cursor-pointer text-sm text-indigo-400 font-medium">View Reference Solution (${Object.keys(item.solution.modified_files).join(", ")})</summary>
+            <pre class="mt-2 text-xs bg-slate-950 p-3 rounded-lg overflow-x-auto text-slate-200">${escapeHtml(Object.values(item.solution.modified_files).join("\n\n"))}</pre>
+          </details>
+          <details>
+            <summary class="cursor-pointer text-sm text-emerald-400 font-medium">View Automated Tests (${item.tests.test_file_path})</summary>
+            <pre class="mt-2 text-xs bg-slate-950 p-3 rounded-lg overflow-x-auto text-slate-200">${escapeHtml(item.tests.test_code)}</pre>
+          </details>
+        </div>
+      `).join("");
+    }
+
+    function escapeHtml(str) {
+      return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    loadSavedTasks();
+  </script>
+</body>
+</html>

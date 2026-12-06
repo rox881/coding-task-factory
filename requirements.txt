@@ -1,0 +1,10 @@
+﻿google-genai
+openai
+pydantic
+docker
+tenacity
+pyyaml
+python-dotenv
+fastapi
+uvicorn
+gitpython
